@@ -2,7 +2,8 @@ workflows:
   ios-villabsurde:
     name: Build and Upload Villabsurde iOS
     max_build_duration: 60
-    instance_type: mac_mini_m2
+    instance_type: mac_mini_m4
+
     environment:
       groups:
         - apple_keys
