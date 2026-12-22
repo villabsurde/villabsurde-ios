@@ -9,19 +9,35 @@ workflows:
     scripts:
       - name: Décompresser ios.zip et nettoyer Info.plist
         script: |
+          set -e
           mkdir -p ios_build
           unzip -q ios.zip -d ios_build
-          cd ios_build/ios || cd ios_build
+
+          # Trouver automatiquement le dossier contenant VILLABSURDE.xcodeproj
+          PROJECT_DIR=$(find ios_build -name "VILLABSURDE.xcodeproj" -exec dirname {} \; | head -n 1)
+          if [ -z "$PROJECT_DIR" ]; then
+            echo "Erreur : VILLABSURDE.xcodeproj introuvable dans ios.zip"
+            ls -la ios_build
+            exit 1
+          fi
+          cd "$PROJECT_DIR"
+
           /usr/libexec/PlistBuddy -c "Delete :NSCameraUsageDescription" VILLABSURDE/Info.plist || true
           /usr/libexec/PlistBuddy -c "Delete :NSLocationWhenInUseUsageDescription" VILLABSURDE/Info.plist || true
           /usr/libexec/PlistBuddy -c "Delete :NSMicrophoneUsageDescription" VILLABSURDE/Info.plist || true
           /usr/libexec/PlistBuddy -c "Set :CFBundleVersion 2" VILLABSURDE/Info.plist
           sed -i '' 's/com\.vertefontaine\.app/com.vertefontaine.villabsurde/g' VILLABSURDE.xcodeproj/project.pbxproj
-          if [ -f "Podfile" ]; then pod install; fi
+
+          if [ -f "Podfile" ]; then
+            pod install
+          fi
 
       - name: Préparer la clé Apple et compiler
         script: |
-          cd ios_build/ios || cd ios_build
+          set -e
+          PROJECT_DIR=$(find ios_build -name "VILLABSURDE.xcodeproj" -exec dirname {} \; | head -n 1)
+          cd "$PROJECT_DIR"
+
           python3 -c '
           import os, re
           raw = os.environ["APP_STORE_KEY_CONTENT"].strip()
@@ -49,7 +65,14 @@ workflows:
           </plist>
           EOF
 
-          xcodebuild -workspace VILLABSURDE.xcworkspace \
+          # Utiliser .xcworkspace s'il existe, sinon .xcodeproj
+          if [ -d "VILLABSURDE.xcworkspace" ]; then
+            BUILD_TARGET="-workspace VILLABSURDE.xcworkspace"
+          else
+            BUILD_TARGET="-project VILLABSURDE.xcodeproj"
+          fi
+
+          xcodebuild $BUILD_TARGET \
             -scheme VILLABSURDE \
             -configuration Release \
             -destination 'generic/platform=iOS' \
