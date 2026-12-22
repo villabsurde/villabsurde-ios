@@ -11,7 +11,7 @@ workflows:
         script: |
           set -e
           mkdir -p ios_build
-          unzip -q ios.zip -d ios_build
+          ditto -x -k ios.zip ios_build
 
           # Trouver automatiquement le dossier contenant VILLABSURDE.xcodeproj
           PROJECT_DIR=$(find ios_build -name "VILLABSURDE.xcodeproj" -exec dirname {} \; | head -n 1)
