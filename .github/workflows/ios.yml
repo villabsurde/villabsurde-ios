@@ -1,0 +1,93 @@
+name: Build and Upload iOS
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build-ios:
+    runs-on: macos-latest
+    steps:
+      - name: Récupérer le code
+        uses: actions/checkout@v4
+
+      - name: Décompresser ios.zip
+        run: |
+          mkdir -p ios_build
+          unzip -q ios.zip -d ios_build
+
+      - name: Nettoyer Info.plist et passer au Build 2
+        run: |
+          cd ios_build/ios || cd ios_build
+          /usr/libexec/PlistBuddy -c "Delete :NSCameraUsageDescription" VILLABSURDE/Info.plist || true
+          /usr/libexec/PlistBuddy -c "Delete :NSLocationWhenInUseUsageDescription" VILLABSURDE/Info.plist || true
+          /usr/libexec/PlistBuddy -c "Delete :NSMicrophoneUsageDescription" VILLABSURDE/Info.plist || true
+          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion 2" VILLABSURDE/Info.plist
+
+      - name: Mettre à jour le Bundle ID du projet
+        run: |
+          cd ios_build/ios || cd ios_build
+          sed -i '' 's/com\.vertefontaine\.app/com.vertefontaine.villabsurde/g' VILLABSURDE.xcodeproj/project.pbxproj
+
+      - name: Installer CocoaPods si nécessaire
+        run: |
+          cd ios_build/ios || cd ios_build
+          if [ -f "Podfile" ]; then pod install; fi
+
+      - name: Préparer la clé Apple
+        env:
+          KEY_DATA: ${{ secrets.APP_STORE_KEY_CONTENT }}
+        run: |
+          python3 -c '
+          import os, re
+          raw = os.environ["KEY_DATA"].strip()
+          body = re.sub(r"-----(BEGIN|END) PRIVATE KEY-----|\s+", "", raw)
+          lines = [body[i:i+64] for i in range(0, len(body), 64)]
+          pem = "-----BEGIN PRIVATE KEY-----\n" + "\n".join(lines) + "\n-----END PRIVATE KEY-----\n"
+          with open(os.path.join(os.environ["RUNNER_TEMP"], "apple_key.p8"), "w") as f:
+              f.write(pem)
+          '
+
+      - name: Compiler et envoyer vers App Store Connect
+        env:
+          KEY_ID: ${{ secrets.APP_STORE_KEY_ID }}
+          ISSUER_ID: ${{ secrets.APP_STORE_ISSUER_ID }}
+        run: |
+          cd ios_build/ios || cd ios_build
+          CLEAN_KEY_ID=$(echo "$KEY_ID" | tr -d '[:space:]')
+          CLEAN_ISSUER_ID=$(echo "$ISSUER_ID" | tr -d '[:space:]')
+          KEY_PATH="$RUNNER_TEMP/apple_key.p8"
+
+          cat << 'EOF' > ExportOptions.plist
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://apple.com">
+          <plist version="1.0">
+          <dict>
+            <key>method</key>
+            <string>app-store-connect</string>
+            <key>teamID</key>
+            <string>JXJVFUYT3W</string>
+            <key>signingStyle</key>
+            <string>automatic</string>
+            <key>destination</key>
+            <string>upload</string>
+          </dict>
+          </plist>
+          EOF
+
+          xcodebuild -workspace VILLABSURDE.xcworkspace \
+            -scheme VILLABSURDE \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$PWD/VILLABSURDE.xcarchive" \
+            DEVELOPMENT_TEAM=JXJVFUYT3W \
+            CODE_SIGNING_ALLOWED=NO \
+            archive
+
+          xcodebuild -exportArchive \
+            -archivePath "$PWD/VILLABSURDE.xcarchive" \
+            -exportOptionsPlist ExportOptions.plist \
+            -exportPath "$PWD/export" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$KEY_PATH" \
+            -authenticationKeyID "$CLEAN_KEY_ID" \
+            -authenticationKeyIssuerID "$CLEAN_ISSUER_ID"
